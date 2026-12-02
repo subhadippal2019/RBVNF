@@ -1,0 +1,682 @@
+---
+title: "VCG_Data_Plots"
+author: "Subhadip Pal"
+date: "2026-11-06"
+output:
+  html_document: default
+  word_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+# Preparation of VCG Data
+
+```{r }
+  ########################################################
+  ######## Example 2######################################
+  #########################################################
+  VCG_file="data/RealData/vcg.csv"
+  vcg_data = read.csv(file = VCG_file)
+
+```
+
+```{r }
+  X1 = vcg_data[,3:5]
+  X2 = vcg_data[,6:8]
+
+  X1_M = vcg_data[,12:14]
+  X2_M = vcg_data[,15:17]
+
+  ##### Entire data
+  #output_file = "./vcg_data/vcg_output.RData"
+
+  N = 98
+  YY = array(c(0,0,0,0,0,0), c(3, 2, N))
+  YY_M = YY
+
+  for (i in 1:N){
+    YY[,1,i] = t(X1[i,])
+    YY[,2,i] = t(X2[i,])
+
+    YY_M[,1,i] = t(X1_M[i,])
+    YY_M[,2,i] = t(X2_M[i,])
+  }
+
+  data = YY;data_M = YY_M
+
+
+  XX<-as.data.frame(model.matrix( ~ as.factor(AgeSex)-1, data=vcg_data ))
+
+  Gender= XX[, 3]+XX[,4] # Female =1
+  Age= XX[, 1]+XX[,3] # Age between 2 to 10 =1
+
+  Y=t(YY[,1,] )
+  X=as.matrix(cbind(Intercept = replicate(length(Age), 1), Gender=Gender, Age=Age, Gender_Age_Int=Gender*Age ))
+  #X= cbind(replicate(dim(Y)[1], 1),as.integer(Maps$Maze)-1, as.integer(Maps$Trial.type)-1, Maps$L.c)
+```
+
+
+## First Set Plot
+
+```{r }
+library(plotly)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# Y is a 98 x 3 matrix
+stopifnot(nrow(Y) == 98, ncol(Y) == 3)
+
+# Normalize rows to account for numerical rounding
+row_norms <- sqrt(rowSums(Y^2))
+Y_unit <- Y / row_norms
+
+response <- data.frame(
+  id = 1:nrow(Y_unit),
+  y1 = Y_unit[, 1],
+  y2 = Y_unit[, 2],
+  y3 = Y_unit[, 3]
+)
+
+# Coordinates for the unit sphere
+longitude <- seq(-pi, pi, length.out = 100)
+latitude  <- seq(-pi / 2, pi / 2, length.out = 50)
+
+sphere_x <- outer(cos(latitude), cos(longitude))
+sphere_y <- outer(cos(latitude), sin(longitude))
+sphere_z <- outer(sin(latitude), rep(1, length(longitude)))
+
+# Interactive sphere plot
+fig <- plot_ly() |>
+  add_surface(
+    x = sphere_x,
+    y = sphere_y,
+    z = sphere_z,
+    opacity = 0.20,
+    showscale = FALSE,
+    hoverinfo = "none",
+    colorscale = list(
+      c(0, "lightgray"),
+      c(1, "lightgray")
+    )
+  ) |>
+  add_markers(
+    data = response,
+    x = ~y1,
+    y = ~y2,
+    z = ~y3,
+    text = ~paste("Observation:", id),
+    hoverinfo = "text",
+    marker = list(
+      size = 5,
+      color = "firebrick"
+    )
+  ) |>
+  layout(
+    scene = list(
+      xaxis = list(title = "First coordinate", range = c(-1, 1)),
+      yaxis = list(title = "Second coordinate", range = c(-1, 1)),
+      zaxis = list(title = "Third coordinate", range = c(-1, 1)),
+      aspectmode = "cube"
+    )
+  )
+
+fig
+
+
+```
+
+
+
+## Second Set Plot 
+
+```{r }
+projection_data <- bind_rows(
+  response |> transmute(projection = "Y1--Y2", u = y1, v = y2),
+  response |> transmute(projection = "Y1--Y3", u = y1, v = y3),
+  response |> transmute(projection = "Y2--Y3", u = y2, v = y3)
+)
+
+circle <- data.frame(
+  u = cos(seq(0, 2 * pi, length.out = 300)),
+  v = sin(seq(0, 2 * pi, length.out = 300))
+)
+
+ggplot(projection_data, aes(x = u, y = v)) +
+  geom_path(
+    data = circle,
+    aes(x = u, y = v),
+    inherit.aes = FALSE,
+    linetype = "dashed",
+    colour = "gray50"
+  ) +
+  geom_point(size = 2, colour = "firebrick", alpha = 0.8) +
+  facet_wrap(~projection) +
+  coord_equal(xlim = c(-1, 1), ylim = c(-1, 1)) +
+  labs(x = NULL, y = NULL) +
+  theme_minimal()
+
+```
+
+## Thirst set Plot
+
+```{r }
+library(plotly)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# Check dimensions
+stopifnot(nrow(Y) == 98, ncol(Y) == 3)
+stopifnot(nrow(X) == nrow(Y), ncol(X) == 4)
+
+# Normalize the response vectors
+row_norms <- sqrt(rowSums(Y^2))
+Y_unit <- Y / row_norms
+
+# Combine responses and covariates
+response <- data.frame(
+  id = 1:nrow(Y_unit),
+  y1 = Y_unit[, 1],
+  y2 = Y_unit[, 2],
+  y3 = Y_unit[, 3],
+  Gender = ifelse(X[, "Gender"] == 1, "Female", "Male"),
+  AgeGroup = ifelse(X[, "Age"] == 1, "Age 2--10", "Age > 10"),
+  Gender_Age_Int = X[, "Gender_Age_Int"]
+)
+
+# Four covariate groups
+response$Group <- interaction(
+  response$Gender,
+  response$AgeGroup,
+  sep = ", "
+)
+
+# Coordinates for the unit sphere
+longitude <- seq(-pi, pi, length.out = 100)
+latitude  <- seq(-pi / 2, pi / 2, length.out = 50)
+
+sphere_x <- outer(cos(latitude), cos(longitude))
+sphere_y <- outer(cos(latitude), sin(longitude))
+sphere_z <- outer(sin(latitude), rep(1, length(longitude)))
+
+# Sphere plot colored by gender-age group
+fig <- plot_ly() |>
+  add_surface(
+    x = sphere_x,
+    y = sphere_y,
+    z = sphere_z,
+    opacity = 0.20,
+    showscale = FALSE,
+    hoverinfo = "none",
+    colorscale = list(
+      c(0, "lightgray"),
+      c(1, "lightgray")
+    )
+  ) |>
+  add_markers(
+    data = response,
+    x = ~y1,
+    y = ~y2,
+    z = ~y3,
+    color = ~Group,
+    text = ~paste(
+      "Subject:", id,
+      "<br>Gender:", Gender,
+      "<br>Age group:", AgeGroup
+    ),
+    hoverinfo = "text",
+    marker = list(size = 5)
+  ) |>
+  layout(
+    scene = list(
+      xaxis = list(title = "First coordinate", range = c(-1, 1)),
+      yaxis = list(title = "Second coordinate", range = c(-1, 1)),
+      zaxis = list(title = "Third coordinate", range = c(-1, 1)),
+      aspectmode = "cube"
+    )
+  )
+
+fig
+
+```
+
+# Plots for manuscript 
+
+### Gender specific Projection Plots 
+
+```{r }
+
+
+
+
+response$Gender <- factor(
+  response$Gender,
+  levels = c("Female", "Male")
+)
+
+response$AgeGroup <- factor(
+  response$AgeGroup,
+  levels = c("Age 2--10", "Age > 10")
+)
+
+# Pairwise projections
+projection_data <- bind_rows(
+  response |>
+    transmute(
+      Gender, AgeGroup,
+      projection = "Y1--Y2",
+      u = y1, v = y2
+    ),
+  response |>
+    transmute(
+      Gender, AgeGroup,
+      projection = "Y1--Y3",
+      u = y1, v = y3
+    ),
+  response |>
+    transmute(
+      Gender, AgeGroup,
+      projection = "Y2--Y3",
+      u = y2, v = y3
+    )
+)
+
+# Unit-circle data
+angles <- seq(0, 2 * pi, length.out = 300)
+
+circle_gender <- expand_grid(
+  Gender = levels(response$Gender),
+  projection = unique(projection_data$projection),
+  angle = angles
+) |>
+  mutate(u = cos(angle), v = sin(angle))
+
+circle_age <- expand_grid(
+  AgeGroup = levels(response$AgeGroup),
+  projection = unique(projection_data$projection),
+  angle = angles
+) |>
+  mutate(u = cos(angle), v = sin(angle))
+```
+
+
+
+```{r }
+
+library(ggfx)
+projection_labels <- c(
+  "Y1--Y2" = "'(' * Y[1] * ', ' * Y[2] * ')'",
+  "Y1--Y3" = "'(' * Y[1] * ', ' * Y[3] * ')'",
+  "Y2--Y3" = "'(' * Y[2] * ', ' * Y[3] * ')'"
+)
+
+
+
+p_gender <- ggplot(projection_data, aes(u, v)) +
+  geom_path(
+    data = circle_gender,
+    aes(u, v),
+    inherit.aes = FALSE,
+    colour = "gray65",
+    linetype = "dashed"
+  ) +
+  with_shadow(
+    geom_point(
+      shape = 21,
+      fill = "gray25",
+      colour = "white",
+      size = 2.5,
+      alpha = 0.85
+    ),
+    colour = "grey10",
+    alpha = 0.5,
+    x_offset = 1.5,
+    y_offset = 1.5,
+    sigma = 2
+  ) +
+  facet_grid(
+  Gender ~ projection,
+  labeller = labeller(
+    projection = as_labeller(projection_labels, label_parsed),
+    Gender = label_value
+  )
+)+
+  #facet_grid(Gender ~ projection,labeller = labeller(
+   # Gender = as_labeller(gender_labels),projection = as_labeller(projection_labels, label_parsed))+
+  coord_equal(xlim = c(-1, 1), ylim = c(-1, 1)) +
+  labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(
+    strip.text = element_text(face = "bold"),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(
+      colour = "gray70",
+      fill = NA
+    )
+  )
+
+p_gender<-p_gender+theme(panel.grid = element_blank())
+p_gender_1 <- p_gender &
+  scale_x_continuous(breaks = c(-1, 0, 1)) &
+  scale_y_continuous(breaks = c(-1, 0, 1))
+### Saving the output
+ggsave(
+  filename = "/Users/subhadippal/Dropbox/projects/Regression of Directional data/JCGS_First_Review/Updated Manuscript/fig/VCG Data Plot/VCG_Exploratory_gender_n.pdf",
+  plot = p_gender_1,
+  width = 10,
+  height = 4,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+```
+
+## Agegroup Specific Plots
+
+```{r } 
+#############################
+#projection_data_age <- projection_data |>
+#  dplyr::filter(!is.na(AgeGroup), !is.na(projection))
+
+#circle_age <- circle_age |>
+ # dplyr::select(u, v, projection)
+projection_labels <- c(
+  "Y1--Y2" = "'(' * Y[1] * ', ' * Y[2] * ')'",
+  "Y1--Y3" = "'(' * Y[1] * ', ' * Y[3] * ')'",
+  "Y2--Y3" = "'(' * Y[2] * ', ' * Y[3] * ')'"
+)
+
+p_age <- ggplot(projection_data_age, aes(u, v)) +
+  geom_path(
+    data = circle_age,
+    aes(u, v),
+    inherit.aes = FALSE,
+    colour = "gray65",
+    linetype = "dashed"
+  ) +
+  with_shadow(
+    geom_point(
+      shape = 21,
+      fill = "gray25",
+      colour = "white",
+      size = 2.5,
+      alpha = 0.85
+    ),
+    colour = "grey10",
+    alpha = 0.5,
+    x_offset = 1.5,
+    y_offset = 1.5,
+    sigma = 2
+  )+
+facet_grid(
+   AgeGroup ~ projection,
+  labeller = labeller(
+    projection = as_labeller(projection_labels, label_parsed),
+    AgeGroup = label_value
+  )
+)+
+  coord_equal(xlim = c(-1, 1), ylim = c(-1, 1)) +
+  labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(
+    strip.text = element_text(face = "bold"),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(
+      colour = "gray70",
+      fill = NA
+    )
+  )
+
+p_age<-p_age+theme(panel.grid = element_blank())
+p_age_1 <- p_age &
+  scale_x_continuous(breaks = c(-1, 0, 1)) &
+  scale_y_continuous(breaks = c(-1, 0, 1))
+
+### Saving the output
+ggsave(
+  filename = "/Users/subhadippal/Dropbox/projects/Regression of Directional data/JCGS_First_Review/Updated Manuscript/fig/VCG Data Plot/VCG_Exploratory_AgeGroup_n.pdf",
+  plot = p_age_1,
+  width = 10,
+  height = 4,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+
+library(patchwork)
+
+p_combined <- p_gender | p_age
+
+p_combined
+p_combined <- (p_gender | p_age) &
+  scale_x_continuous(breaks = c(-1, 0, 1)) &
+  scale_y_continuous(breaks = c(-1, 0, 1)) & theme(
+    plot.margin = margin(0, 0, 0, 0, unit = "pt")
+  )
+#p_combined <- p_gender + p_age +
+ # plot_layout(ncol = 2)
+ggsave(
+  filename = "/Users/subhadippal/Dropbox/projects/Regression of Directional data/JCGS_First_Review/Updated Manuscript/fig/VCG Data Plot/VCG_Exploratory_Gender_AgeGroup_2.png",
+  plot = p_combined,
+  width = 9.5,
+  height = 3,
+  units = "in"
+)
+
+```
+
+
+
+
+
+# Additionls Plots and visualizations
+
+##  Data procession
+```{r } 
+library(plotly)
+library(dplyr)
+
+# Normalize the rows of Y
+Y_unit <- Y / sqrt(rowSums(Y^2))
+
+# Combine responses with covariates
+response <- data.frame(
+  id = 1:nrow(Y_unit),
+  y1 = Y_unit[, 1],
+  y2 = Y_unit[, 2],
+  y3 = Y_unit[, 3],
+  Gender = factor(
+    ifelse(X[, "Gender"] == 1, "Female", "Male"),
+    levels = c("Female", "Male")
+  ),
+  AgeGroup = factor(
+    ifelse(X[, "Age"] == 1, "Age 2--10", "Age > 10"),
+    levels = c("Age 2--10", "Age > 10")
+  )
+)
+
+# Coordinates for the unit sphere
+longitude <- seq(-pi, pi, length.out = 80)
+latitude  <- seq(-pi / 2, pi / 2, length.out = 40)
+
+sphere_x <- outer(cos(latitude), cos(longitude))
+sphere_y <- outer(cos(latitude), sin(longitude))
+sphere_z <- outer(sin(latitude), rep(1, length(longitude)))
+
+# Function to create one spherical plot
+make_sphere_plot <- function(dat, plot_title, point_color) {
+
+  plot_ly() |>
+    add_surface(
+      x = sphere_x,
+      y = sphere_y,
+      z = sphere_z,
+      opacity = 0.18,
+      showscale = FALSE,
+      hoverinfo = "none",
+      colorscale = list(
+        c(0, "lightgray"),
+        c(1, "lightgray")
+      )
+    ) |>
+    add_markers(
+      data = dat,
+      x = ~y1,
+      y = ~y2,
+      z = ~y3,
+      text = ~paste("Subject:", id),
+      hoverinfo = "text",
+      marker = list(
+        size = 5,
+        color = point_color
+      )
+    ) |>
+    layout(
+      title = plot_title,
+      scene = list(
+        xaxis = list(title = "Y1", range = c(-1, 1)),
+        yaxis = list(title = "Y2", range = c(-1, 1)),
+        zaxis = list(title = "Y3", range = c(-1, 1)),
+        aspectmode = "cube"
+      )
+    )
+}
+```
+
+### Gender-specific spherical plots
+
+```{r }
+female_plot <- make_sphere_plot(
+  response |> filter(Gender == "Female"),
+  "Female",
+  "steelblue"
+)
+
+male_plot <- make_sphere_plot(
+  response |> filter(Gender == "Male"),
+  "Male",
+  "firebrick"
+)
+
+gender_spherical_plots <- subplot(
+  female_plot,
+  male_plot,
+  nrows = 1,
+  margin = 0.03
+)
+
+gender_spherical_plots
+
+```
+
+
+
+# Age specific spherical plots
+```{r } 
+young_plot <- make_sphere_plot(
+  response |> filter(AgeGroup == "Age 2--10"),
+  "Age 2--10 years",
+  "darkgreen"
+)
+
+older_plot <- make_sphere_plot(
+  response |> filter(AgeGroup == "Age > 10"),
+  "Age > 10 years",
+  "darkorange"
+)
+
+age_spherical_plots <- subplot(
+  young_plot,
+  older_plot,
+  nrows = 1,
+  margin = 0.03
+)
+
+age_spherical_plots
+```
+
+
+
+## Projection Plots
+
+```{r }
+# Pairwise projections
+projection_data <- bind_rows(
+  response |>
+    transmute(
+      Group, Gender, AgeGroup,
+      projection = "Y1--Y2",
+      u = y1, v = y2
+    ),
+  response |>
+    transmute(
+      Group, Gender, AgeGroup,
+      projection = "Y1--Y3",
+      u = y1, v = y3
+    ),
+  response |>
+    transmute(
+      Group, Gender, AgeGroup,
+      projection = "Y2--Y3",
+      u = y2, v = y3
+    )
+)
+
+# Unit-circle boundaries for each panel
+circle_data <- expand_grid(
+  Group = unique(response$Group),
+  projection = unique(projection_data$projection),
+  angle = seq(0, 2 * pi, length.out = 300)
+) |>
+  mutate(
+    u = cos(angle),
+    v = sin(angle)
+  )
+
+# Faceted projection plot
+p <- ggplot(projection_data, aes(x = u, y = v)) +
+  geom_path(
+    data = circle_data,
+    aes(x = u, y = v),
+    inherit.aes = FALSE,
+    colour = "gray65",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    size = 2,
+    colour = "firebrick",
+    alpha = 0.8
+  ) +
+  facet_grid(
+    Group ~ projection,
+    scales = "fixed"
+  ) +
+  coord_equal(xlim = c(-1, 1), ylim = c(-1, 1)) +
+  labs(
+    x = NULL,
+    y = NULL
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    strip.text = element_text(face = "bold"),
+    panel.grid.minor = element_blank(),
+    panel.border = element_rect(
+      colour = "gray70",
+      fill = NA,
+      linewidth = 0.4
+    )
+  )
+
+p
+
+```
+
+
+
+
+

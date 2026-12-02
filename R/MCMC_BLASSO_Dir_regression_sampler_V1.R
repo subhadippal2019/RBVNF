@@ -70,7 +70,9 @@ MCMC_BLASSO_Dir_regression_sampler_V1<-function(Y, X, prior=NULL,
                                                       lasso_lambda_spec=list(
                                                                               Type="SAMPLE",
                                                                               lasso_lambda=.01,
-                                                                              hyper_lambda_selector= list(Lambda_lower=0.01, Lambda_upper=0.02,info_weight=10 ) )
+                                                                              hyper_lambda_selector= list(Lambda_lower=0.01, Lambda_upper=0.02,info_weight=10 )
+                                                                              ),
+                                                      Max_EM_iter=500
                                                       ){
 
   n=dim(Y)[1]; p=dim(X)[2]; d=dim(Y)[2]; nu=d/2-1
@@ -108,7 +110,7 @@ MCMC_BLASSO_Dir_regression_sampler_V1<-function(Y, X, prior=NULL,
   if(is.null(beta_init)){
     print("Default Procedure using EM is being used to obtain initial value of the regression coefficients that will be  used to start the MCMC Data Augmentation Algorithm. Iteration number of EM algorithm is being printed untill convergence." )
     #beta_init=EM_BLASSO_Dir_regression_optimizer_V1(Y=Y, X=X, beta_init = NULL,EM_tolerence = .001, Max_EM_iter = 500)
-    beta_init=EM_BLASSO_Dir_regression_optimizer_V1(Y=Y, X=X, beta_init = NULL,EM_tolerence = .001, Max_EM_iter = 500, lasso_lambda = lasso_lambda)
+    beta_init=EM_BLASSO_Dir_regression_optimizer_V1(Y=Y, X=X, beta_init = NULL,EM_tolerence = .001, Max_EM_iter = Max_EM_iter, lasso_lambda = lasso_lambda)
     #EM_BLASSO_Dir_regression_optimizer_V1(Y=Y, X=X, beta_init = NULL, lasso_lambda = max(xx$lambda.1se),   EM_tolerence = .00001)
     }
   else {

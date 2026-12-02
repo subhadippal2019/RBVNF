@@ -17,7 +17,8 @@ MCMC_BLASSO_Dir_regression_sampler_V1(
   Sample_lasso_lambda = NULL,
   n_less_than_p_sampler = "JOHNDROW",
   lasso_lambda_spec = list(Type = "SAMPLE", lasso_lambda = 0.01, hyper_lambda_selector =
-    list(Lambda_lower = 0.01, Lambda_upper = 0.02, info_weight = 10))
+    list(Lambda_lower = 0.01, Lambda_upper = 0.02, info_weight = 10)),
+  Max_EM_iter = 500
 )
 }
 \arguments{

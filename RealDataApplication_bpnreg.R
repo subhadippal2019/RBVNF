@@ -1,4 +1,90 @@
-install.packages("bpnreg")
+
+#############
+
+#install.packages("coda")
+library(coda)
+
+# Suppose draws is a matrix:
+# rows = MCMC iterations
+# columns = parameters
+
+compute_Ess_using_CODA<- function(Mc_Beta){
+              MC_draw_mat<-Mc_Beta
+              n_iter <- dim(MC_draw_mat)[1]
+              p      <- dim(MC_draw_mat)[2]
+              d      <- dim(MC_draw_mat)[3]
+
+              beta_matrix <- matrix(
+                MC_draw_mat,
+                nrow = n_iter,
+                ncol = p * d
+              )
+
+              colnames(beta_matrix) <- as.vector(
+                outer(
+                  seq_len(p),
+                  seq_len(d),
+                  FUN = function(j, k) paste0("beta[", j, ",", k, "]")
+                )
+              )
+
+
+              beta_mcmc <- mcmc(beta_matrix)
+
+              ess <- effectiveSize(beta_mcmc)
+
+              ess_table <- data.frame(
+                parameter = names(ess),
+                effective_sample_size = as.numeric(ess)
+              )
+
+
+              return(ess_table)
+}
+
+############
+#load('data_lst_dataFrame.RData')
+library(rstan)
+fit_MCMC_using_STAT_Standard<-function(Y=Y, X=X, MCSamplerSize =1000){
+response.var <-Y
+pred.var <-X
+n <- nrow(response.var)
+p <- ncol(pred.var)
+d <- ncol(response.var)
+Sigma_row <- diag(1000^2,p)
+Sigma_col <- diag(1,d)
+
+#beta.true <- data_lst$beta
+
+
+MVF.data <- list( n=n, p=p, d=d,
+                  y=response.var, X=pred.var,
+                  Sigma_row=Sigma_row, Sigma_col=Sigma_col)
+
+
+fit1 <- stan(
+  file = "/Users/subhadippal/Documents/Google Drive/MyRPackages/RBVNF/Review_Testing/RStan_RBVNF/VMF regression.stan",  # Stan program
+  data = MVF.data,    # named list of data
+  chains = 1,             # number of Markov chains
+  warmup = 1000,          # number of warmup iterations per chain
+  iter = MCSamplerSize,            # total number of iterations per chain
+  cores = 1,              # number of cores (could use one per chain)
+  refresh = 25
+)
+#print(fit1, pars=c("beta", "lp__"), probs=c(.025,.5,.975))
+
+#c(beta.true)
+return(fit1)
+}
+
+
+
+
+
+
+################## Real Applictions ###########
+
+#install.packages("bpnreg")
 
 
 ######
@@ -33,22 +119,31 @@ d=dim(Y)[2] # Number of directions in the direcional data
 
 #### bbeta is a matrix of dimension p\times d
 #bbeta=matrix( rnorm(p*d), nrow=p, ncol=d)
-sigma_square=1
-tau_square=1000
+sigma_square=1;tau_square=1000
 
 
   beta_EM=EM_Dir_regression_optimizer_V1(Y=Y, X=X, prior=NULL, beta_init = NULL,   EM_tolerence = .00001)
   beta_init=beta_EM
-  lst=MCMC_Dir_regression_sampler_V1(Y=Y, X=X, prior=NULL, beta_init = NULL,  MCSamplerSize =1000)
+  lst=MCMC_Dir_regression_sampler_V1(Y=Y, X=X, prior=NULL, beta_init = NULL,  MCSamplerSize =5000,K = 40)
+
+
+
+
 
   i=3;j= 2
   Plot_MCMC_Diag_Triplet(lst$MC$Mc_Beta[,i,j],y_lab_text = bquote(beta[.(i)][.(j)]))
   apply(lst$MC$Mc_Beta, MARGIN = c(2,3), FUN = mean)
   apply(lst$MC$Mc_Beta, MARGIN = c(2,3), FUN = sd)
 
+###### STAN ########
 
+  start_time<-Sys.time()
+  fit1<-fit_MCMC_using_STAT_Standard(Y = Y, X = X, MCSamplerSize = 5000)
+  Computation_Time<-Sys.time()-start_time
 
-
+  beta_samples<-extract(fit1)$beta
+  apply(beta_samples, MARGIN = c(2,3),FUN = mean)
+  Plot_MCMC_Diag_Triplet(beta_samples[,i,j],  y_lab_text = bquote(beta[.(i)][.(j)]))
 
 
 
@@ -282,7 +377,7 @@ X=cbind(X_categorical, X_numerical)
 
   lst_germany_LASSO=MCMC_BLASSO_Dir_regression_sampler_V1(Y=Y, X=X, prior=NULL, beta_init = NULL,  MCSamplerSize =200, lasso_lambda =.1, Sample_lasso_lambda = c(.1, .3, 1) )
 
-
+ # lst= lst_BLASSO_Beta_MCMC
 lst=lst_germany_LASSO
 Calculate_DIC(lst_germany_LASSO)
 
@@ -370,6 +465,21 @@ Calculate_DIC(lst_germany_LASSO)
 
 
 
+  ################################# lambda Sample ##################German politicalData
+  lst_BLASSO_Beta_MCMC  =               MCMC_BLASSO_Dir_regression_sampler_V1( Y=Y,
+                                                                               X=X,
+                                                                               prior=NULL,
+                                                                               beta_init = NULL,
+                                                                               MCSamplerSize =1000,
+                                                                               lasso_lambda_spec = list(
+                                                                                 Type="SAMPLE",
+                                                                                 lasso_lambda=0.1,
+                                                                                 hyper_lambda_selector= NULL
+                                                                               )
+  )
+
+
+
 
   ############ Example 1 German Political science Data plus
 
@@ -387,11 +497,11 @@ xx<-EM_BLASSO_Dir_regression_optimizer_V1.cv(Y=Y,
                                               beta_init = NULL,
                                              Max_EM_iter=1000,
                                              cv_k_fold = 10,
-                                             cv_lambda_n = 50,
+                                             cv_lambda_n = 45,
                                              epsilon_lambda_range_min = .0001
   )
 
-  plot.cv.DirReg(xx)
+  plot.cv.Dir_Lasso_Reg_gg(xx,color_theme = 1)
 
   lst_germany_LASSO=MCMC_BLASSO_Dir_regression_sampler_V1(Y=Y, X=X, prior=NULL, beta_init = NULL,  MCSamplerSize =200, lasso_lambda =.1, Sample_lasso_lambda = c(1, 100) )
 

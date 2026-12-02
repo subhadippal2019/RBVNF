@@ -1,0 +1,769 @@
+---
+title: 'Reproduciblty Report: R MarkDown for  German Political Data Analysis with LASSO'
+output:
+  word_document: default
+  html_document: default
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Loading the R Package
+```{r include=TRUE}
+library(RBVNF)
+load_packages()
+load_additional_packages()
+library(glmnet)
+
+######
+Effect_of_var<-function(beta_EM, sel_var ){
+
+  baseLine_dir=beta_EM[1,]/ norm(beta_EM[1,])
+  beta_sel_dir<-beta_EM[sel_var, ]/norm(beta_EM[sel_var, ])
+
+
+  val_return<-as.numeric(acos(t(baseLine_dir)%*%beta_sel_dir))
+  return(val_return)
+}
+```
+
+# Loading the data and Data Summary
+
+```{r }
+#############################
+  ##### Example 1
+  #########################
+Start_time= Sys.time()
+  library(foreign) # for read.dta() funciton
+  #library(Cairo)
+  germany <- read.dta("data/RealData/germandata.dta")
+  #attach(germany)
+  summary(germany)
+  # convert counterclockwise angles
+  germany$direction.rad <- (360-germany$direction) / 360 * 2* pi
+  #germany$direction.rad <- as.circular(germany$direction.rad, units = "radians",
+
+```
+
+
+# Preparing Data to run the Regression model for Directional Data:
+```{r }
+
+  #Constructing Response and Design Matrix
+  Y= cbind(cos(germany$direction.rad), sin(germany$direction.rad))
+  X_numerical= cbind(unemp=germany$unemp,
+                     outofwed=germany$outofwed,
+                     year=germany$year,
+                     yearSQ=(germany$year)^2/100)
+
+  X_categorical=cbind( Intercept=replicate(n = length(germany$direction.rad),1 ),
+                      CduCsu=germany$cducsu,
+                      Spd=germany$spd,
+                      Green=germany$green,
+                      Pds=germany$pds,
+                      Reunification=germany$reunification)
+  X_numerical =scale(X_numerical, scale = FALSE)
+X=cbind(X_categorical, X_numerical)
+```
+
+
+# The Regresion for the directional data:
+```{r }
+
+  n=dim(Y)[1] # NUmber of the samples
+  p=dim(X)[2] # NUmber of the regression covariates
+  d=dim(Y)[2] # Number of direcions in the direcional data
+  #### bbeta is a matrix of dimension p\times d
+  #bbeta=matrix( rnorm(p*d), nrow=p, ncol=d)
+  sigma_square=1
+  tau_square=1000
+
+  beta_EM=EM_Dir_regression_optimizer_V1(Y=Y, X=X, prior=NULL, beta_init = NULL,   EM_tolerence = .00001)
+print("Estimated Posterior Mode:=")
+beta_EM_Lasso<- EM_BLASSO_Dir_regression_optimizer_V1(Y=Y, X=X,  beta_init = NULL,   EM_tolerence = .0001, lasso_lambda = .055, Max_EM_iter = 2000)
+
+colnames(beta_EM)=gsub("Y_", "Beta_Y_",  colnames(beta_EM))
+print(beta_EM)
+```
+  
+  
+  
+  
+  
+```{r }
+ # lst_germany=MCMC_Dir_regression_sampler_V1(Y=Y, X=X, prior=NULL, beta_init = NULL,  MCSamplerSize =2000)
+  #save(lst_germany, file="/data/Output_Workspaces/Germany_RUN_Example1_100.rdata")
+ beta_EM_Lasso<- EM_BLASSO_Dir_regression_optimizer_V1(Y=Y, X=X,  beta_init = NULL,   EM_tolerence = .0001, lasso_lambda = .054, Max_EM_iter = 2000)
+
+
+lst_BLASSO_Beta_MCMC_Germeny  =               MCMC_BLASSO_Dir_regression_sampler_V1( Y=Y,
+                                                                                 X,
+                                                                                 prior=NULL,
+                                                                                 beta_init = beta_EM_Lasso,
+                                                                                 MCSamplerSize =11000,
+                                                                                   lasso_lambda_spec = list(
+                                                                                                              Type="SAMPLE",
+                                                                                                              lasso_lambda=0.055,
+                                                                                                              hyper_lambda_selector= NULL
+                                                                                                            ),
+                                                                              Max_EM_iter = 2000
+                                                                                                    )
+
+#save(lst_BLASSO_Beta_MCMC_Germeny, file="/Users/subhadippal/Documents/Google Drive/MyRPackages/RBVNF/data/lst_BLASSO_Beta_MCMC_Germeny.RData")
+   
+```
+
+
+
+# Plotting and Related Output
+
+```{r }
+lst=lst_BLASSO_Beta_MCMC_Germeny 
+  i=1;j= 1
+  Plot_MCMC_Diag_Triplet(lst$MC$Mc_Beta[,i,j],y_lab_text = bquote(beta[.(i)][.(j)]))
+  Beta_est=apply(lst$MC$Mc_Beta, MARGIN = c(2,3), FUN = mean)
+  Beta_sd=apply(lst$MC$Mc_Beta, MARGIN = c(2,3), FUN = sd)
+  Beta_est1<- matrix(paste0(  round(c(Beta_est),2),"(", round(c(Beta_sd),2),")& "), nrow=10)
+  Beta_est2= cbind(paste(colnames(X),"&"), Beta_est1, paste("\\\\"))
+  paste0(Beta_est2, collapse="//")
+  cat(Beta_est2)
+  #write.csv(Beta_est2, "/data/Output_Workspaces/Germany_RUN_Example1_regCoef.csv")
+ # Effect_of_var(lst$MC$Mc_Beta[1, , ],4)
+  
+  
+```
+
+```{r }
+library(coda)
+
+library(coda)
+
+compute_ess_runtime <- function(lst,
+                                 run_time_unit = c("seconds", "minutes")) {
+  
+  run_time_unit <- match.arg(run_time_unit)
+  
+  beta_array <- lst$MC$Mc_Beta
+  dims <- dim(beta_array)
+  
+  n <- dims[1]
+  p <- dims[2]
+  d <- dims[3]
+  
+  # Convert the beta array to an MCMC matrix
+  beta_mat <- matrix(beta_array, nrow = n, ncol = p * d)
+  
+  colnames(beta_mat) <- as.vector(
+    outer(
+      paste0("beta_", 0:(p - 1)),
+      paste0("_response", 1:d),
+      FUN = paste0
+    )
+  )
+  
+  # Compute ESS
+  beta_mcmc <- mcmc(beta_mat)
+  ess_values <- as.numeric(effectiveSize(beta_mcmc))
+  
+  # Arrange ESS by coefficient and response
+  ess_matrix <- matrix(
+    ess_values,
+    nrow = p,
+    ncol = d,
+    byrow = FALSE,
+    dimnames = list(
+      paste0("beta_", 0:(p - 1)),
+      paste0("response_", 1:d)
+    )
+  )
+  
+  # Extract runtime
+  run_time <- lst$RunDetails$Run_Time
+  
+  if (inherits(run_time, "difftime")) {
+    runtime_minutes <- as.numeric(run_time, units = "mins")
+  } else if (run_time_unit == "seconds") {
+    runtime_minutes <- as.numeric(run_time) / 60
+  } else {
+    runtime_minutes <- as.numeric(run_time)
+  }
+  
+  # ESS per minute
+  ess_per_minute <- ess_values / runtime_minutes
+  
+  ess_per_minute_matrix <- matrix(
+    ess_per_minute,
+    nrow = p,
+    ncol = d,
+    byrow = FALSE,
+    dimnames = dimnames(ess_matrix)
+  )
+  
+  list(
+    ESS_by_parameter = ess_values,
+    ESS_matrix = ess_matrix,
+    runtime_minutes = runtime_minutes,
+    ESS_per_minute_by_parameter = ess_per_minute,
+    ESS_per_minute_matrix = ess_per_minute_matrix,
+    mean_ESS = mean(ess_values),
+    median_ESS = median(ess_values),
+    minimum_ESS = min(ess_values),
+    mean_ESS_per_minute = mean(ess_per_minute),
+    median_ESS_per_minute = median(ess_per_minute),
+    minimum_ESS_per_minute = min(ess_per_minute)
+  )
+}
+
+result <- compute_ess_runtime(lst, run_time_unit = "minutes")
+
+result$runtime_minutes
+result$ESS_matrix
+result$mean_ESS
+result$mean_ESS_per_minute
+result$ESS_per_minute_matrix
+```
+
+
+# Codes for the parametric summary
+```{r }
+beta_array=lst$MC$Mc_Beta
+theta_fdp   <- beta_array[, 1, ]  # beta_0
+theta_green <- beta_array[, 1, ] + beta_array[, 4, ]  # beta_0 + beta_3
+
+cos_angle <- rowSums(theta_fdp * theta_green) /
+  (sqrt(rowSums(theta_fdp^2)) *
+   sqrt(rowSums(theta_green^2)))
+
+#angle_degree <- acos(pmin(1, pmax(-1, cos_angle))) * 180 / pi
+angle_degree <- acos(pmin(1, pmax(-1, cos_angle))) # Radians
+
+
+round(quantile(angle_degree[-c(1:1000)], c(0.025, 0.5, 0.975)), digits = 2)
+round(mean(angle_degree[-c(1:1000)]), 2)
+round(sd(angle_degree[-c(1:1000)]), 2)
+
+ plt_green_fdp<-Plot_MCMC_Diag_Triplet(angle_degree,y_lab_text = "Difference Between `GREEN' and `FDP'" )
+plt_green_fdp
+ #ggsave(plt_green_fdp, file="/Users/subhadippal/Dropbox/projects/Regression of Directional data/JCGS_First_Review/Updated Manuscript/fig/Plot_Ger_GREEN_TripletPlot.pdf",  width = 8, height = 6)
+ 
+```
+
+
+
+
+# Plots of Regression coefficients
+
+```{r }
+library(patchwork)
+#for(i in 1:10){
+i=1
+ j=1;plt1=Plot_MCMC_Diag_Triplet(lst$MC$Mc_Beta[,i,j],y_lab_text =bquote(beta[.(i) * "," * .(j)]) )
+ j=2;plt2=Plot_MCMC_Diag_Triplet(lst$MC$Mc_Beta[,i,j],y_lab_text = bquote(beta[.(i) * "," * .(j)]))
+ plt<-plt1|plt2
+
+#ggsave( filename = paste0("/Users/subhadippal/Dropbox/projects/Regression of Directional data/JCGS_First_Review/Updated Manuscript/fig/Plot_Ger_TripletPlot_Beta_",i-1,"lasso_new.pdf"),
+  #plot = plt,
+  #width = 10,
+  #height = 5,
+  #units = "in",
+  #dpi = 300
+#)
+#}
+ 
+```
+
+
+## NUmerical Summary 
+
+```{r }
+beta <- lst$MC$Mc_Beta
+
+dim(beta)
+# [1] 1000 10 2
+
+# Posterior summaries
+summarize_beta <- function(x) {
+  c(
+    Mean   = mean(x),
+    SD     = sd(x),
+    Q2.5   = quantile(x, 0.025),
+    Median = quantile(x, 0.50),
+    Q97.5  = quantile(x, 0.975)
+  )
+}
+
+beta_summary <- do.call(
+  rbind,
+  lapply(seq_len(dim(beta)[2]), function(j) {
+    do.call(
+      rbind,
+      lapply(seq_len(dim(beta)[3]), function(k) {
+        summarize_beta(beta[, j, k])
+      })
+    )
+  })
+)
+
+beta_summary
+```
+
+
+```{r }
+###############
+
+
+
+beta_summary <- expand.grid(
+  coefficient = paste0("beta_", seq_len(dim(beta)[2])),
+  dimension   = paste0("d", seq_len(dim(beta)[3]))
+)
+
+beta_summary <- cbind(
+  beta_summary,
+  Mean = NA_real_,
+  SD = NA_real_,
+  Q2.5 = NA_real_,
+  Median = NA_real_,
+  Q97.5 = NA_real_
+)
+
+for (i in seq_len(nrow(beta_summary))) {
+  j <- as.integer(sub("beta_", "", beta_summary$coefficient[i]))
+  k <- as.integer(sub("d", "", beta_summary$dimension[i]))
+
+  draws <- beta[, j, k]
+
+  beta_summary[i, 3:7] <- c(
+    mean(draws),
+    sd(draws),
+    quantile(draws, 0.025),
+    median(draws),
+    quantile(draws, 0.975)
+  )
+}
+
+beta_summary
+
+```
+
+
+```{r }
+decimal_place <- 3
+
+summarize_beta <- function(beta, decimal_place = 3) {
+
+  p <- dim(beta)[2]
+  d <- dim(beta)[3]
+
+  beta_summary <- do.call(
+    rbind,
+    lapply(seq_len(p), function(j) {
+      do.call(
+        rbind,
+        lapply(seq_len(d), function(k) {
+
+          draws <- beta[, j, k]
+
+          q025 <- unname(quantile(draws, 0.025))
+          q975 <- unname(quantile(draws, 0.975))
+
+          data.frame(
+            coefficient = sprintf("beta_[%d, %d]", j, k),
+            Mean = mean(draws),
+            SD = sd(draws),
+            Q2.5 = q025,
+            Median = median(draws),
+            Q97.5 = q975,
+            significance = ifelse(
+              q025 > 0 | q975 < 0,
+              "Significant",
+              "Not significant"
+            ),
+            row.names = NULL
+          )
+        })
+      )
+    })
+  )
+
+  rownames(beta_summary) <- NULL
+
+  # Round numerical summary columns
+  numeric_columns <- c(
+    "Mean", "SD", "Q2.5", "Median", "Q97.5"
+  )
+
+  beta_summary[numeric_columns] <-
+    lapply(beta_summary[numeric_columns], round,
+           digits = decimal_place)
+
+  return(beta_summary)
+}
+
+summarize_beta(beta = lst$MC$Mc_Beta, decimal_place = 3)
+```
+
+### Latex 
+
+```{r }
+decimal_place <- 2
+
+create_beta_table <- function(beta, X, decimal_place = 2) {
+
+  p <- dim(beta)[2]
+  d <- dim(beta)[3]
+
+  covariate_names <- colnames(X)
+
+  if (length(covariate_names) != p) {
+    stop("The number of columns in X must equal the number of beta coefficients.")
+  }
+
+  format_summary <- function(draws) {
+    posterior_mean <- mean(draws)
+    q025 <- unname(quantile(draws, 0.025))
+    q975 <- unname(quantile(draws, 0.975))
+
+    paste0(
+      formatC(posterior_mean, format = "f", digits = decimal_place),
+      " (",
+      formatC(q025, format = "f", digits = decimal_place),
+      " , ",
+      formatC(q975, format = "f", digits = decimal_place),
+      ")"
+    )
+  }
+
+  beta_table <- data.frame(
+    Name = covariate_names,
+    Notation = sprintf("$\\\\bbeta_{%d}^{T}$", 0:(p - 1)),
+    stringsAsFactors = FALSE
+  )
+
+  for (k in seq_len(d)) {
+    beta_table[[paste0("Dimension_", k)]] <- sapply(
+      seq_len(p),
+      function(j) format_summary(beta[, j, k])
+    )
+  }
+
+  beta_table
+}
+
+
+```
+
+
+
+```{r }
+# We use this one
+create_beta_latex_table_colored <- function(beta, X, decimal_place = 2) {
+
+  p <- dim(beta)[2]
+  d <- dim(beta)[3]
+
+  covariate_names <- colnames(X)
+
+  if (length(covariate_names) != p) {
+    stop("The number of columns in X must equal the number of beta coefficients.")
+  }
+
+  format_summary <- function(draws) {
+
+    posterior_mean <- mean(draws)
+    q025 <- unname(quantile(draws, 0.025))
+    q975 <- unname(quantile(draws, 0.975))
+
+    paste0(
+      formatC(posterior_mean, format = "f", digits = decimal_place),
+      " (",
+      formatC(q025, format = "f", digits = decimal_place),
+      " , ",
+      formatC(q975, format = "f", digits = decimal_place),
+      ")"
+    )
+  }
+
+  # Determine whether each beta_[j,k] is significant
+  significant <- matrix(FALSE, nrow = p, ncol = d)
+
+  for (j in seq_len(p)) {
+    for (k in seq_len(d)) {
+
+      draws <- beta[, j, k]
+
+      q025 <- unname(quantile(draws, 0.025))
+      q975 <- unname(quantile(draws, 0.975))
+
+      significant[j, k] <- q025 > 0 | q975 < 0
+    }
+  }
+
+  # A beta_j^T is significant if at least one component is significant
+  beta_significant <- apply(significant, 1, any)
+
+  table_lines <- c(
+    "\\begin{table}[H]",
+    "\\centering",
+    "\\caption{Estimated posterior means and 95\\% credible intervals of the regression coefficients.}",
+    "\\label{Tab:posteriorMean}",
+    paste0(
+      "\\begin{tabular}{|c|c||",
+      paste(rep("l|", d), collapse = ""),
+      "}"
+    ),
+    "\\hline\\hline",
+    paste(
+      c(
+        "Name of the Covariate",
+        "Notation of the Regression Coefficient",
+        rep("Mean ($q_{0.025}$, $q_{0.975}$)", d)
+      ),
+      collapse = " & "
+    ),
+    "\\\\ \\hline\\hline"
+  )
+
+  for (j in seq_len(p)) {
+
+    notation <- paste0("$\\bbeta_{", j - 1, "}^{T}$")
+
+    dimension_values <- sapply(
+      seq_len(d),
+      function(k) format_summary(beta[, j, k])
+    )
+
+    row <- paste(
+      c(
+        covariate_names[j],
+        notation,
+        dimension_values
+      ),
+      collapse = " & "
+    )
+
+    if (beta_significant[j]) {
+      # Significant row: gray20 background, black text
+      table_lines <- c(
+        table_lines,
+        "\\rowcolor{gray20}",
+        paste0(row, " \\\\ \\hline")
+      )
+    } else {
+      # Not-significant row: gray10 background, gray90 text
+      table_lines <- c(
+        table_lines,
+        "\\rowcolor{gray10}",
+        paste0("\\color{gray90}", row, " \\\\ \\hline")
+      )
+    }
+  }
+
+  table_lines <- c(
+    table_lines,
+    "\\end{tabular}",
+    "\\end{table}"
+  )
+
+  paste(table_lines, collapse = "\n")
+}
+
+burn_in=1000
+latex_table <- create_beta_latex_table_colored(
+  beta = lst$MC$Mc_Beta[-c(1:burn_in), , ],
+  X = X,
+  decimal_place = decimal_place
+)
+
+cat(latex_table)
+
+
+```
+
+
+
+
+```{r  }
+create_beta_latex_table_plain <- function(beta, X, decimal_place = 2) {
+
+  p <- dim(beta)[2]
+  d <- dim(beta)[3]
+
+  covariate_names <- colnames(X)
+
+  if (length(covariate_names) != p) {
+    stop("The number of columns in X must equal the number of beta coefficients.")
+  }
+
+  format_summary <- function(draws) {
+
+    posterior_mean <- mean(draws)
+    q025 <- unname(quantile(draws, 0.025))
+    q975 <- unname(quantile(draws, 0.975))
+
+    paste0(
+      formatC(posterior_mean, format = "f", digits = decimal_place),
+      " (",
+      formatC(q025, format = "f", digits = decimal_place),
+      " , ",
+      formatC(q975, format = "f", digits = decimal_place),
+      ")"
+    )
+  }
+
+  table_lines <- c(
+    "\\begin{table}[H]",
+    "\\centering",
+    "\\caption{Estimated posterior means and 95\\% credible intervals of the regression coefficients.}",
+    "\\label{Tab:posteriorMean}",
+    paste0(
+      "\\begin{tabular}{|c|c||",
+      paste(rep("l|", d), collapse = ""),
+      "}"
+    ),
+    "\\hline\\hline",
+    paste(
+      c(
+        "Name of the Covariate",
+        "Notation of the Regression Coefficient",
+        rep("Mean ($q_{0.025}$, $q_{0.975}$)", d)
+      ),
+      collapse = " & "
+    ),
+    "\\\\ \\hline\\hline"
+  )
+
+  for (j in seq_len(p)) {
+
+    notation <- paste0("$\\bbeta_{", j - 1, "}^{T}$")
+
+    dimension_values <- sapply(
+      seq_len(d),
+      function(k) format_summary(beta[, j, k])
+    )
+
+    row <- paste(
+      c(
+        covariate_names[j],
+        notation,
+        dimension_values
+      ),
+      collapse = " & "
+    )
+
+    table_lines <- c(
+      table_lines,
+      paste0(row, " \\\\ \\hline")
+    )
+  }
+
+  table_lines <- c(
+    table_lines,
+    "\\end{tabular}",
+    "\\end{table}"
+  )
+
+  paste(table_lines, collapse = "\n")
+}
+
+
+
+latex_table_plain <- create_beta_latex_table_plain(
+  beta = lst$MC$Mc_Beta,
+  X = X,
+  decimal_place = decimal_place
+)
+
+
+
+cat(latex_table_plain)
+
+```
+## Summary 
+
+
+```{r }
+norm<-function(x){sqrt(sum(x^2))}
+  Beta_est_CI_L=apply(lst$MC$Mc_Beta, MARGIN = c(2,3), FUN = function(x){quantile(x, .025)})
+  Beta_est_CI_R=apply(lst$MC$Mc_Beta, MARGIN = c(2,3), FUN = function(x){quantile(x, 1-.025)})
+  CI_beta<- matrix(paste0("[",round(Beta_est_CI_L, 2)," , ", round(Beta_est_CI_R,2), "]"), ncol=10)
+
+
+
+  ## CduCsu :Row= 2
+  SPD_post<-apply(lst$MC$Mc_Beta, MARGIN = c(1), function(x){Effect_of_var(x,2)})
+  p_1<-Plot_MCMC_Diag_Triplet(SPD_post,y_lab_text ="CduCsu")
+
+  ## SPD :Row= 3
+  SPD_post<-apply(lst$MC$Mc_Beta, MARGIN = c(1), function(x){Effect_of_var(x,3)})
+  p_2<-Plot_MCMC_Diag_Triplet(SPD_post,y_lab_text ="SPD")
+  ## Green :Row= 4
+  Green_post<-apply(lst$MC$Mc_Beta, MARGIN = c(1), function(x){Effect_of_var(x,4)})
+  p_3<-Plot_MCMC_Diag_Triplet(Green_post,y_lab_text ="Difference between `Green' and `FDP'")
+
+  ## Green :Row= 5
+  Psd_post<-apply(lst$MC$Mc_Beta, MARGIN = c(1), function(x){Effect_of_var(x,5)})
+  p4<-Plot_MCMC_Diag_Triplet(Green_post,y_lab_text ="PSD")
+
+  ###
+  library(cowplot)
+
+ # pdf(file="/data/Output_Workspaces/fig/Plot_Ger_PartyEfffects_TripletPlot.pdf", width = 10, height= 10)
+  plot_grid(p_1, p_2,p_3,p4, ncol = 2)
+ # dev.off()
+
+ # pdf(file="/data/Output_Workspaces/fig/Plot_Ger_GREEN_TripletPlot.pdf", width = 6, height= 5)
+  #plot_grid(p_1, p_2,p_3,p4, ncol = 2)
+  p_3
+ # dev.off()
+
+
+
+  lst=lst_germany
+
+  i=1;j= 1
+  library(cowplot)
+  i=1
+  for(i in 1:9){
+    i=10
+#             pdf(file=paste0("//data/Output_Workspaces/fig/Plot_Ger_TripletPlot_Beta_",(i-1),".pdf"), width = 10, height= 5)
+              #plot_grid(p_1, p_2,p_3,p4, ncol = 2)
+             j=1; p1<-Plot_MCMC_Diag_Triplet(lst$MC$Mc_Beta[,i,1],y_lab_text = bquote(beta[.(i)][.(j)]))
+             j=2; p2<-Plot_MCMC_Diag_Triplet(lst$MC$Mc_Beta[,i,2],y_lab_text = bquote(beta[.(i)][.(j)]))
+              print(plot_grid(p1, p2, ncol = 2))
+              #Sys.sleep(5)
+ #             dev.off()
+  }
+
+
+
+
+
+
+
+
+
+  ## unemp :Row= 7
+  unemp_post<-apply(lst$MC$Mc_Beta, MARGIN = c(1), function(x){Effect_of_var(x,7)})
+  Plot_MCMC_Diag_Triplet(unemp_post,y_lab_text ="Effect of Unemployment Rate")
+
+  ## Year :Row= 9
+  year_post<-apply(lst$MC$Mc_Beta, MARGIN = c(1), function(x){Effect_of_var(x,9)})
+  Plot_MCMC_Diag_Triplet(year_post,y_lab_text ="Year")
+
+  Beta_est/Beta_sd
+
+
+ End_time= Sys.time()
+  print(paste0("Total Run Time=",End_time- Start_time ))
+
+
+```
+
+
+
+
+
+
